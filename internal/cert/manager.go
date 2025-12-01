@@ -20,6 +20,31 @@ import (
 	"go.uber.org/zap"
 )
 
+// Manager 证书管理器接口
+type Manager interface {
+	// GenerateNodeCA 生成节点CA证书
+	GenerateNodeCA(ctx context.Context) (*CertInfo, error)
+
+	// GenerateSandboxCert 生成沙箱证书
+	GenerateSandboxCert(ctx context.Context, sandboxID string) (*CertInfo, error)
+
+	// GetCert 获取证书
+	GetCert(ctx context.Context, certID string) (*CertInfo, error)
+
+	// GetPrivateKey 获取私钥
+	GetPrivateKey(ctx context.Context, certID string) (*rsa.PrivateKey, error)
+}
+
+// CertInfo 证书信息
+type CertInfo struct {
+	CertID       string
+	CertPEM      []byte
+	PublicKeyPEM []byte
+	Fingerprint  string
+	NotBefore    int64
+	NotAfter     int64
+}
+
 // manager 管理器实现
 type manager struct {
 	config *config.Config
@@ -122,7 +147,7 @@ func (m *manager) GenerateSandboxCert(ctx context.Context, sandboxID string) (*C
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
 			CommonName:         fmt.Sprintf("sandbox-%s", sandboxID),
-			Organization:       []string{"privcalc Sandbox"},
+			Organization:       []string{"Yanyun Sandbox"},
 			OrganizationalUnit: []string{sandboxID},
 		},
 		NotBefore:   time.Now(),
@@ -138,15 +163,6 @@ func (m *manager) GenerateSandboxCert(ctx context.Context, sandboxID string) (*C
 	}
 
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certBytes})
-
-	// 注意：沙箱私钥通常不需要在节点端持久化，而是直接注入到沙箱Pod中
-	// 或者通过某种安全交换机制传递。根据设计，这里可能是直接返回给调用方（Agent），Agent再注入Pod。
-	// 此处我们只返回 CertInfo，私钥可以通过 GetPrivateKey 获取（如果需要的话，但通常不建议持久化沙箱私钥在Node上）
-
-	// 为了简单起见，我们暂时将私钥也存储在内存或返回，视具体需求而定。
-	// 在设计文档中，沙箱Pod内部自己生成私钥并请求CA签名（CSR模式）会更安全。
-	// 但如果是Agent生成并注入，那么这里就需要管理私钥。
-	// 假设是Agent生成模式：
 
 	return &CertInfo{
 		CertID:       sandboxID,

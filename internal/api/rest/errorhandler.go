@@ -28,12 +28,12 @@ func ErrorHandler() gin.HandlerFunc {
 			var errResp ErrorResponse
 
 			// 判断是否为自定义错误
-			if e, ok := err.(*errors.AppError); ok {
-				statusCode = e.HTTPStatus
+			if e, ok := err.(*errors.Error); ok {
+				statusCode = e.HTTPStatus()
 				errResp = ErrorResponse{
-					Code:    e.Code,
+					Code:    string(e.Code),
 					Message: e.Message,
-					Detail:  e.Detail,
+					// Detail:  e.Detail, // Details 是 map，需要序列化或取特定字段
 				}
 			} else {
 				// 默认内部错误

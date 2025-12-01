@@ -12,10 +12,10 @@ import (
 
 // Error 自定义错误类型
 type Error struct {
-	Code       ErrorCode         // 错误码
-	Message    string            // 错误消息
+	Code       ErrorCode              // 错误码
+	Message    string                 // 错误消息
 	Details    map[string]interface{} // 错误详情
-	Underlying error             // 底层错误
+	Underlying error                  // 底层错误
 }
 
 // Error 实现error接口
@@ -248,4 +248,3 @@ func Conflict(message string) *Error {
 func Conflictf(format string, args ...interface{}) *Error {
 	return Newf(CodeConflict, format, args...)
 }
-
