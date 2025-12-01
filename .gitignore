@@ -1,0 +1,75 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.out
+coverage.html
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs
+*.log
+logs/
+/var/log/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Build artifacts
+*.tar.gz
+*.zip
+
+# Configuration files with sensitive data
+configs/config.local.yaml
+configs/*.secret.yaml
+
+# Certificates and keys
+*.pem
+*.key
+*.crt
+*.csr
+!deployments/certs/*.example.pem
+
+# Protobuf generated files (optional, uncomment if you want to commit generated code)
+# api/proto/gen/
+
+# Test cache
+.test/
+
+# Debug files
+debug
+__debug_bin
+
+# Profiling
+*.prof
+*.pprof
+

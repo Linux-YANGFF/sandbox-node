@@ -1,0 +1,45 @@
+# 构建阶段
+FROM golang:1.21-alpine AS builder
+
+WORKDIR /build
+
+# 安装构建依赖
+RUN apk add --no-cache git make
+
+# 复制依赖文件
+COPY go.mod go.sum ./
+RUN go mod download
+
+# 复制源代码
+COPY . .
+
+# 构建
+RUN make build-agent
+
+# 运行阶段
+FROM alpine:3.19
+
+WORKDIR /app
+
+# 安装运行时依赖
+RUN apk add --no-cache ca-certificates tzdata
+
+# 从构建阶段复制二进制文件
+COPY --from=builder /build/bin/sandbox-agent /app/sandbox-agent
+
+# 复制配置文件
+COPY configs/config.yaml /etc/sandbox/config.yaml
+
+# 创建必要的目录
+RUN mkdir -p /var/log/sandbox /etc/sandbox/ca /etc/sandbox/certs /opt/sandbox
+
+# 暴露端口
+EXPOSE 9000 9001 9090
+
+# 设置环境变量
+ENV TZ=Asia/Shanghai
+
+# 启动命令
+ENTRYPOINT ["/app/sandbox-agent"]
+CMD ["--config", "/etc/sandbox/config.yaml"]
+

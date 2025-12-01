@@ -1,0 +1,144 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sandbox-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sandbox-agent-config
+  namespace: sandbox-system
+data:
+  config.yaml: |
+    node:
+      node_id: ""  # 部署时注入
+      deploy_token: ""
+      labels:
+        region: "default"
+        env: "production"
+    
+    center:
+      endpoint: "grpcs://center.privcalc.com:7443"
+      timeout: 30s
+      tls:
+        enabled: true
+        ca_file: "/etc/sandbox/ca/ca.crt"
+        cert_file: "/etc/sandbox/certs/node.crt"
+        key_file: "/etc/sandbox/certs/node.key"
+    
+    api:
+      rest:
+        listen_addr: ":9000"
+      grpc:
+        listen_addr: ":9001"
+    
+    runtime:
+      kata_runtime_class: "kata-qemu"
+      default_runtime: "kata"
+      pod_namespace_prefix: "sandbox-ws-"
+      sandbox_root: "/opt/sandbox"
+    
+    storage:
+      minio_endpoint: "https://minio.privcalc.com:9000"
+      minio_use_ssl: true
+      artifact_bucket: "sandbox-artifacts"
+      data_bucket: "sandbox-data"
+    
+    logging:
+      level: "info"
+      format: "json"
+      output: "stdout"
+    
+    metrics:
+      enabled: true
+      port: 9090
+      path: "/metrics"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sandbox-agent
+  namespace: sandbox-system
+  labels:
+    app: sandbox-agent
+spec:
+  selector:
+    matchLabels:
+      app: sandbox-agent
+  template:
+    metadata:
+      labels:
+        app: sandbox-agent
+    spec:
+      serviceAccountName: sandbox-agent
+      hostNetwork: true
+      containers:
+      - name: agent
+        image: sandbox-node-agent:v1.0.0
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 9000
+          name: rest
+        - containerPort: 9001
+          name: grpc
+        - containerPort: 9090
+          name: metrics
+        resources:
+          requests:
+            cpu: 500m
+            memory: 512Mi
+          limits:
+            cpu: 2000m
+            memory: 2Gi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/sandbox/config.yaml
+          subPath: config.yaml
+        - name: certs
+          mountPath: /etc/sandbox/certs
+        - name: sandbox-root
+          mountPath: /opt/sandbox
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 9000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 9000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: config
+        configMap:
+          name: sandbox-agent-config
+      - name: certs
+        hostPath:
+          path: /etc/sandbox/certs
+          type: DirectoryOrCreate
+      - name: sandbox-root
+        hostPath:
+          path: /opt/sandbox
+          type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-agent
+  namespace: sandbox-system
+spec:
+  selector:
+    app: sandbox-agent
+  ports:
+  - name: rest
+    port: 9000
+    targetPort: 9000
+  - name: grpc
+    port: 9001
+    targetPort: 9001
+  - name: metrics
+    port: 9090
+    targetPort: 9090
+

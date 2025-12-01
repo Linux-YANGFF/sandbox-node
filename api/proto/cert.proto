@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package sandbox.cert.v1;
+
+import "common.proto";
+
+option go_package = "github.com/privcalc/sandbox-node/api/proto/gen;protogen";
+
+// CertService 证书服务
+service CertService {
+  // UploadNodeCA 上传节点CA证书
+  rpc UploadNodeCA(UploadNodeCARequest) returns (UploadNodeCAResponse);
+  
+  // UploadSandboxCert 上传沙箱证书
+  rpc UploadSandboxCert(UploadSandboxCertRequest) returns (UploadSandboxCertResponse);
+  
+  // VerifyCertChain 验证证书链
+  rpc VerifyCertChain(VerifyCertChainRequest) returns (VerifyCertChainResponse);
+}
+
+// UploadNodeCARequest 上传节点CA请求
+message UploadNodeCARequest {
+  string node_id = 1;
+  string ca_cert_pem = 2;
+  int64 not_before = 3;
+  int64 not_after = 4;
+}
+
+// UploadNodeCAResponse 上传节点CA响应
+message UploadNodeCAResponse {
+  bool success = 1;
+  string ca_fingerprint = 2;
+  string message = 3;
+}
+
+// UploadSandboxCertRequest 上传沙箱证书请求
+message UploadSandboxCertRequest {
+  string sandbox_id = 1;
+  string node_id = 2;
+  string cert_pem = 3;
+  string public_key_pem = 4;
+  int64 not_before = 5;
+  int64 not_after = 6;
+}
+
+// UploadSandboxCertResponse 上传沙箱证书响应
+message UploadSandboxCertResponse {
+  bool success = 1;
+  string cert_fingerprint = 2;
+  string message = 3;
+}
+
+// VerifyCertChainRequest 验证证书链请求
+message VerifyCertChainRequest {
+  string sandbox_cert_pem = 1;
+  string node_id = 2;
+}
+
+// VerifyCertChainResponse 验证证书链响应
+message VerifyCertChainResponse {
+  bool valid = 1;
+  string message = 2;
+  CertChainInfo chain_info = 3;
+}
+
+// CertChainInfo 证书链信息
+message CertChainInfo {
+  string sandbox_fingerprint = 1;
+  string ca_fingerprint = 2;
+  int64 expires_at = 3;
+}
+

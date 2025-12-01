@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package sandbox.common.v1;
+
+option go_package = "github.com/privcalc/sandbox-node/api/proto/gen;protogen";
+
+// Empty 空消息
+message Empty {}
+
+// Status 通用状态
+message Status {
+  int32 code = 1;
+  string message = 2;
+  map<string, string> details = 3;
+}
+
+// Timestamp 时间戳
+message Timestamp {
+  int64 seconds = 1;
+  int32 nanos = 2;
+}
+
+// ResourceConfig 资源配置
+message ResourceConfig {
+  string cpu = 1;         // 如 "2" 表示2核
+  string memory = 2;      // 如 "4Gi" 表示4GB
+  string storage = 3;     // 如 "10Gi" 表示10GB
+}
+
+// Labels 标签
+message Labels {
+  map<string, string> labels = 1;
+}
+

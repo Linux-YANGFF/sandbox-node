@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package sandbox.sandbox.v1;
+
+option go_package = "github.com/privcalc/sandbox-node/api/proto/sandbox";
+
+// SandboxService 沙箱管理服务
+service SandboxService {
+  // CreateSandbox 创建沙箱
+  rpc CreateSandbox(CreateSandboxRequest) returns (CreateSandboxResponse);
+  // DeleteSandbox 删除沙箱
+  rpc DeleteSandbox(DeleteSandboxRequest) returns (DeleteSandboxResponse);
+  // GetSandboxStatus 获取沙箱状态
+  rpc GetSandboxStatus(GetSandboxStatusRequest) returns (GetSandboxStatusResponse);
+  // StartTask 启动任务
+  rpc StartTask(StartTaskRequest) returns (StartTaskResponse);
+}
+
+message CreateSandboxRequest {
+  string workspace_id = 1;
+  string sandbox_id = 2; // 可选，如果不传则自动生成
+  string type = 3; // DEBUG, SELF_TEST, PRODUCTION
+  ResourceConfig resources = 4;
+  string artifact_id = 5;
+}
+
+message ResourceConfig {
+  string cpu = 1;
+  string memory = 2;
+  string storage = 3;
+}
+
+message CreateSandboxResponse {
+  string sandbox_id = 1;
+  bytes cert_pem = 2; // 沙箱证书公钥
+  string cert_fingerprint = 3;
+}
+
+message DeleteSandboxRequest {
+  string sandbox_id = 1;
+}
+
+message DeleteSandboxResponse {
+  bool success = 1;
+}
+
+message GetSandboxStatusRequest {
+  string sandbox_id = 1;
+}
+
+message GetSandboxStatusResponse {
+  string status = 1; // CREATING, RUNNING, SUCCESS, FAILED, STOPPED
+  string message = 2;
+}
+
+message StartTaskRequest {
+  string sandbox_id = 1;
+  string task_config_json = 2; // 任务配置JSON（加密密钥等）
+}
+
+message StartTaskResponse {
+  bool success = 1;
+}

@@ -1,0 +1,111 @@
+# 沙箱节点默认配置
+# 版本: v1.0
+
+# 节点基础配置
+node:
+  node_id: ""                     # 节点ID（部署时注入，如: rssbajff）
+  deploy_token: ""                # 一次性部署token（首次注册使用）
+  labels:
+    region: "cn-hangzhou"         # 区域标签
+    env: "production"             # 环境标签
+    zone: ""                      # 可用区
+    datacenter: ""                # 数据中心
+
+# 中心节点连接配置
+center:
+  endpoint: "grpcs://center.privcalc.com:7443"  # 中心节点gRPC地址
+  timeout: 30s                    # 连接超时
+  tls:
+    enabled: true                 # 启用mTLS
+    ca_file: "/etc/sandbox/ca/ca.crt"      # CA证书路径
+    cert_file: "/etc/sandbox/certs/node.crt"  # 节点证书
+    key_file: "/etc/sandbox/certs/node.key"   # 节点私钥
+  retry:
+    max_attempts: 5               # 最大重试次数
+    backoff:                      # 重试退避策略（指数退避）
+      - 1s
+      - 2s
+      - 4s
+      - 8s
+      - 16s
+
+# API服务配置
+api:
+  rest:
+    listen_addr: ":9000"          # REST API监听地址
+    tls_enabled: false            # 启用TLS（内网通常不启用）
+    read_timeout: 30s             # 读超时
+    write_timeout: 30s            # 写超时
+    max_header_bytes: 1048576     # 最大请求头大小 (1MB)
+  grpc:
+    listen_addr: ":9001"          # gRPC服务监听地址（如需对外暴露）
+    max_recv_msg_size: 16777216   # 最大接收消息大小 (16MB)
+    max_send_msg_size: 16777216   # 最大发送消息大小 (16MB)
+
+# Kubernetes运行时配置
+runtime:
+  kata_runtime_class: "kata-qemu"         # Kata Containers运行时类
+  tee_runtime_class: "tdx-qemu"           # TEE运行时类
+  default_runtime: "kata"                 # 默认运行时
+  pod_namespace_prefix: "sandbox-ws-"     # Pod Namespace前缀
+  kubeconfig: ""                          # Kubeconfig路径（空则使用in-cluster配置）
+  sandbox_root: "/opt/sandbox"            # 沙箱根目录
+
+# 存储配置
+storage:
+  minio_endpoint: "https://minio.privcalc.com:9000"  # MinIO地址
+  minio_use_ssl: true                     # 使用SSL
+  minio_region: "us-east-1"               # MinIO区域
+  artifact_bucket: "sandbox-artifacts"    # 工件存储桶
+  data_bucket: "sandbox-data"             # 数据存储桶
+  result_bucket: "sandbox-results"        # 结果存储桶
+  # MinIO认证（通过STS Token动态获取，这里不配置静态凭证）
+
+# 日志配置
+logging:
+  level: "info"                           # 日志级别: debug, info, warn, error
+  format: "json"                          # 日志格式: json, console
+  output: "/var/log/sandbox/agent.log"    # 日志输出路径（stdout表示标准输出）
+  max_size: 100                           # 单个日志文件最大大小(MB)
+  max_backups: 10                         # 保留的旧日志文件数量
+  max_age: 30                             # 保留日志文件的最大天数
+  compress: true                          # 是否压缩旧日志文件
+  audit_enabled: true                     # 启用审计日志
+  audit_file: "/var/log/sandbox/audit.log"  # 审计日志文件
+
+# 监控指标配置
+metrics:
+  enabled: true                           # 启用Prometheus指标
+  port: 9090                              # 指标暴露端口
+  path: "/metrics"                        # 指标路径
+  namespace: "sandbox_agent"              # 指标命名空间
+
+# 心跳配置
+heartbeat:
+  interval: 30s                           # 心跳间隔
+  timeout: 90s                            # 心跳超时（超过此时间中心将标记节点为OFFLINE）
+
+# 证书配置
+cert:
+  ca_key_size: 4096                       # CA密钥长度
+  cert_key_size: 4096                     # 沙箱证书密钥长度
+  cert_validity_days: 365                 # 证书有效期（天）
+  ca_dir: "/etc/sandbox/ca"               # CA证书目录
+  cert_dir: "/mnt/certs"                  # 沙箱证书目录
+
+# Terminal Proxy配置（如果作为独立服务运行）
+terminal:
+  enabled: false                          # 是否启用Terminal Proxy（独立进程）
+  listen_addr: ":8080"                    # WebSocket监听地址
+  token_secret: ""                        # Token签名密钥（应从环境变量读取）
+  max_sessions_per_sandbox: 3             # 每个沙箱最大并发会话数
+  session_timeout: 1800s                  # 会话超时（30分钟）
+  read_buffer_size: 1024                  # WebSocket读缓冲区大小
+  write_buffer_size: 1024                 # WebSocket写缓冲区大小
+
+# 性能调优
+performance:
+  max_concurrent_tasks: 10                # 最大并发任务数
+  worker_pool_size: 5                     # 工作协程池大小
+  pod_watch_buffer_size: 100              # Pod状态监听缓冲区大小
+
