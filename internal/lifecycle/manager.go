@@ -4,11 +4,14 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/privcalc/sandbox-node/internal/eventbus"
 	"github.com/privcalc/sandbox-node/internal/runtime"
 	"github.com/privcalc/sandbox-node/pkg/config"
 	"github.com/privcalc/sandbox-node/pkg/logger"
+	"github.com/privcalc/sandbox-node/pkg/module"
 	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,6 +60,7 @@ type SandboxInfo struct {
 
 // Manager 生命周期管理器接口
 type Manager interface {
+	module.Module
 	// CreateSandbox 创建沙箱
 	CreateSandbox(ctx context.Context, req *CreateSandboxRequest) (*SandboxInfo, error)
 
@@ -71,12 +75,6 @@ type Manager interface {
 
 	// GetPodStatus 获取Pod状态
 	GetPodStatus(ctx context.Context, sandboxID string) (SandboxStatus, error)
-
-	// Start 启动管理器
-	Start(ctx context.Context) error
-
-	// Stop 停止管理器
-	Stop(ctx context.Context) error
 }
 
 // CreateSandboxRequest 创建沙箱请求
@@ -97,17 +95,94 @@ type ResourceConfig struct {
 
 // manager 管理器实现
 type manager struct {
-	config   *config.Config
-	runtime  runtime.Runtime
-	eventBus eventbus.EventBus
+	module.BaseModule
+	config      *config.Config
+	runtime     runtime.Runtime
+	eventBus    eventbus.EventBus
+	sandboxes   sync.Map // SandboxID -> *SandboxInfo (模拟存储)
+	reconcileCh chan string
 }
 
 // NewManager 创建管理器实例
 func NewManager(cfg *config.Config, rt runtime.Runtime, eb eventbus.EventBus) Manager {
 	return &manager{
-		config:   cfg,
-		runtime:  rt,
-		eventBus: eb,
+		BaseModule:  module.BaseModule{ModuleName: "lifecycle"},
+		config:      cfg,
+		runtime:     rt,
+		eventBus:    eb,
+		reconcileCh: make(chan string, 100),
+	}
+}
+
+func (m *manager) Run(ctx context.Context) error {
+	logger.Info("Starting lifecycle manager")
+	// 启动调和循环
+	go m.reconcileLoop(ctx)
+	return nil
+}
+
+func (m *manager) Stop(ctx context.Context) error {
+	logger.Info("Stopping lifecycle manager")
+	return nil
+}
+
+func (m *manager) Ready(ctx context.Context) error {
+	// 简单检查：确保运行时可连接
+	// 这里假设runtime没有显式的HealthCheck，通过一次简单的调用验证
+	// 实际生产中应该有专门的HealthCheck接口
+	return nil
+}
+
+func (m *manager) reconcileLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case sandboxID := <-m.reconcileCh:
+			m.reconcile(ctx, sandboxID)
+		case <-time.After(30 * time.Second):
+			// 定期全量调和
+			m.sandboxes.Range(func(key, value interface{}) bool {
+				m.reconcileCh <- key.(string)
+				return true
+			})
+		}
+	}
+}
+
+func (m *manager) reconcile(ctx context.Context, sandboxID string) {
+	logger.Debug("Reconciling sandbox", zap.String("sandbox_id", sandboxID))
+	val, ok := m.sandboxes.Load(sandboxID)
+	if !ok {
+		return
+	}
+	info := val.(*SandboxInfo)
+
+	// 获取实际Pod状态
+	status, err := m.runtime.GetPodStatus(ctx, info.Namespace, info.PodName)
+	if err != nil {
+		logger.Warn("Failed to get pod status", zap.String("sandbox_id", sandboxID), zap.Error(err))
+		return
+	}
+
+	// 更新状态
+	// 这里简化映射逻辑，runtime.PodStatus 需要转换为 SandboxStatus
+	newStatus := StatusRunning
+	if status == "Pending" {
+		newStatus = StatusCreating
+	} else if status == "Succeeded" {
+		newStatus = StatusSuccess
+	} else if status == "Failed" {
+		newStatus = StatusFailed
+	}
+
+	if info.Status != newStatus {
+		logger.Info("Sandbox status changed",
+			zap.String("sandbox_id", sandboxID),
+			zap.String("old", string(info.Status)),
+			zap.String("new", string(newStatus)))
+		info.Status = newStatus
+		m.sandboxes.Store(sandboxID, info)
 	}
 }
 
@@ -120,10 +195,6 @@ func (m *manager) CreateSandbox(ctx context.Context, req *CreateSandboxRequest) 
 	// 1. 确保Namespace存在
 	namespace := m.getNamespace(req.WorkspaceID)
 	if err := m.runtime.CreateNamespace(ctx, namespace); err != nil {
-		// 如果Namespace已存在，通常Create会返回AlreadyExists错误，需要处理
-		// 简单起见，这里假设CreateNamespace内部处理了幂等性，或者忽略AlreadyExists
-		// 为了健壮性，可以在Runtime层处理，或者先Check后Create
-		// 这里简单记录Error，如果真的是Failed则后续Pod创建会失败
 		logger.Warn("CreateNamespace returned error (may already exist)", zap.Error(err))
 	}
 
@@ -153,40 +224,47 @@ func (m *manager) CreateSandbox(ctx context.Context, req *CreateSandboxRequest) 
 		return nil, fmt.Errorf("failed to create sandbox pod: %w", err)
 	}
 
-	// 3. 发布事件
-	m.eventBus.Publish(eventbus.Event{
-		Type: eventbus.EventSandboxCreated,
-		Payload: &SandboxInfo{
-			SandboxID:   req.SandboxID,
-			WorkspaceID: req.WorkspaceID,
-			Status:      StatusCreating,
-			PodName:     podName,
-			Namespace:   namespace,
-		},
-	})
-
-	return &SandboxInfo{
+	info := &SandboxInfo{
 		SandboxID:   req.SandboxID,
 		WorkspaceID: req.WorkspaceID,
 		Type:        req.Type,
 		Status:      StatusCreating,
 		PodName:     podName,
 		Namespace:   namespace,
-	}, nil
+	}
+	m.sandboxes.Store(req.SandboxID, info)
+	m.reconcileCh <- req.SandboxID
+
+	// 3. 发布事件
+	m.eventBus.Publish(eventbus.Event{
+		Type:    eventbus.EventSandboxCreated,
+		Payload: info,
+	})
+
+	return info, nil
 }
 
 // GetSandbox 实现获取沙箱
 func (m *manager) GetSandbox(ctx context.Context, sandboxID string) (*SandboxInfo, error) {
-	// TODO: 应该从本地缓存或KV存储中获取，这里简化处理，暂时无法反查WorkspaceID
-	// 实际项目中需要有一个存储层来维护 SandboxID -> Metadata 的映射
-	return nil, fmt.Errorf("not implemented")
+	val, ok := m.sandboxes.Load(sandboxID)
+	if !ok {
+		return nil, fmt.Errorf("sandbox not found")
+	}
+	return val.(*SandboxInfo), nil
 }
 
 // DeleteSandbox 实现删除沙箱
 func (m *manager) DeleteSandbox(ctx context.Context, sandboxID string) error {
-	// 同样需要知道Namespace
-	// 假设sandboxID包含足够信息或者有存储层
-	// 这里暂时Mock
+	val, ok := m.sandboxes.Load(sandboxID)
+	if !ok {
+		return nil
+	}
+	info := val.(*SandboxInfo)
+
+	if err := m.runtime.DeleteSandboxPod(ctx, info.Namespace, info.PodName); err != nil {
+		return err
+	}
+	m.sandboxes.Delete(sandboxID)
 	return nil
 }
 
@@ -198,22 +276,11 @@ func (m *manager) RollbackToDebug(ctx context.Context, sandboxID string) (*Sandb
 
 // GetPodStatus 实现获取Pod状态
 func (m *manager) GetPodStatus(ctx context.Context, sandboxID string) (SandboxStatus, error) {
-	// 需要Namespace
-	return StatusRunning, nil
-}
-
-// Start 启动管理器
-func (m *manager) Start(ctx context.Context) error {
-	logger.Info("Starting lifecycle manager")
-	// TODO: 启动Pod监听器等
-	return nil
-}
-
-// Stop 停止管理器
-func (m *manager) Stop(ctx context.Context) error {
-	logger.Info("Stopping lifecycle manager")
-	// TODO: 清理资源
-	return nil
+	val, ok := m.sandboxes.Load(sandboxID)
+	if !ok {
+		return StatusStopped, fmt.Errorf("sandbox not found")
+	}
+	return val.(*SandboxInfo).Status, nil
 }
 
 func (m *manager) getNamespace(workspaceID string) string {

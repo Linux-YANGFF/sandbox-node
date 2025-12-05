@@ -4,10 +4,14 @@ package config
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/go-playground/validator/v10"
+	"github.com/privcalc/sandbox-node/pkg/logger"
 	"github.com/spf13/viper"
+	"go.uber.org/zap"
 )
 
 // Config 应用配置结构
@@ -15,6 +19,7 @@ type Config struct {
 	Node        NodeConfig        `mapstructure:"node" validate:"required"`
 	Center      CenterConfig      `mapstructure:"center" validate:"required"`
 	API         APIConfig         `mapstructure:"api" validate:"required"`
+	Gateway     GatewayConfig     `mapstructure:"gateway" validate:"required"`
 	Runtime     RuntimeConfig     `mapstructure:"runtime" validate:"required"`
 	Storage     StorageConfig     `mapstructure:"storage" validate:"required"`
 	Logging     LoggingConfig     `mapstructure:"logging" validate:"required"`
@@ -23,21 +28,31 @@ type Config struct {
 	Cert        CertConfig        `mapstructure:"cert"`
 	Terminal    TerminalConfig    `mapstructure:"terminal"`
 	Performance PerformanceConfig `mapstructure:"performance"`
+	Database    DatabaseConfig    `mapstructure:"database"`
+}
+
+// GatewayConfig 网关配置
+type GatewayConfig struct {
+	Enabled      bool          `mapstructure:"enabled"`
+	ListenAddr   string        `mapstructure:"listen_addr"`
+	TLSEnabled   bool          `mapstructure:"tls_enabled"`
+	ReadTimeout  time.Duration `mapstructure:"read_timeout"`
+	WriteTimeout time.Duration `mapstructure:"write_timeout"`
 }
 
 // NodeConfig 节点配置
 type NodeConfig struct {
-	NodeID       string            `mapstructure:"node_id" validate:"required"`
-	DeployToken  string            `mapstructure:"deploy_token"`
-	Labels       map[string]string `mapstructure:"labels"`
+	NodeID      string            `mapstructure:"node_id" validate:"required"`
+	DeployToken string            `mapstructure:"deploy_token"`
+	Labels      map[string]string `mapstructure:"labels"`
 }
 
 // CenterConfig 中心节点配置
 type CenterConfig struct {
-	Endpoint string          `mapstructure:"endpoint" validate:"required,url"`
-	Timeout  time.Duration   `mapstructure:"timeout" validate:"required"`
-	TLS      TLSConfig       `mapstructure:"tls"`
-	Retry    RetryConfig     `mapstructure:"retry"`
+	Endpoint string        `mapstructure:"endpoint" validate:"required,url"`
+	Timeout  time.Duration `mapstructure:"timeout" validate:"required"`
+	TLS      TLSConfig     `mapstructure:"tls"`
+	Retry    RetryConfig   `mapstructure:"retry"`
 }
 
 // TLSConfig TLS配置
@@ -71,9 +86,9 @@ type RESTConfig struct {
 
 // GRPCConfig gRPC配置
 type GRPCConfig struct {
-	ListenAddr       string `mapstructure:"listen_addr"`
-	MaxRecvMsgSize   int    `mapstructure:"max_recv_msg_size"`
-	MaxSendMsgSize   int    `mapstructure:"max_send_msg_size"`
+	ListenAddr     string `mapstructure:"listen_addr"`
+	MaxRecvMsgSize int    `mapstructure:"max_recv_msg_size"`
+	MaxSendMsgSize int    `mapstructure:"max_send_msg_size"`
 }
 
 // RuntimeConfig 运行时配置
@@ -88,12 +103,12 @@ type RuntimeConfig struct {
 
 // StorageConfig 存储配置
 type StorageConfig struct {
-	MinioEndpoint   string `mapstructure:"minio_endpoint" validate:"required"`
-	MinioUseSSL     bool   `mapstructure:"minio_use_ssl"`
-	MinioRegion     string `mapstructure:"minio_region"`
-	ArtifactBucket  string `mapstructure:"artifact_bucket" validate:"required"`
-	DataBucket      string `mapstructure:"data_bucket" validate:"required"`
-	ResultBucket    string `mapstructure:"result_bucket"`
+	MinioEndpoint  string `mapstructure:"minio_endpoint" validate:"required"`
+	MinioUseSSL    bool   `mapstructure:"minio_use_ssl"`
+	MinioRegion    string `mapstructure:"minio_region"`
+	ArtifactBucket string `mapstructure:"artifact_bucket" validate:"required"`
+	DataBucket     string `mapstructure:"data_bucket" validate:"required"`
+	ResultBucket   string `mapstructure:"result_bucket"`
 }
 
 // LoggingConfig 日志配置
@@ -134,20 +149,29 @@ type CertConfig struct {
 
 // TerminalConfig Terminal代理配置
 type TerminalConfig struct {
-	Enabled              bool          `mapstructure:"enabled"`
-	ListenAddr           string        `mapstructure:"listen_addr"`
-	TokenSecret          string        `mapstructure:"token_secret"`
-	MaxSessionsPerSandbox int          `mapstructure:"max_sessions_per_sandbox" validate:"min=1"`
-	SessionTimeout       time.Duration `mapstructure:"session_timeout"`
-	ReadBufferSize       int           `mapstructure:"read_buffer_size" validate:"min=512"`
-	WriteBufferSize      int           `mapstructure:"write_buffer_size" validate:"min=512"`
+	Enabled               bool          `mapstructure:"enabled"`
+	ListenAddr            string        `mapstructure:"listen_addr"`
+	TokenSecret           string        `mapstructure:"token_secret"`
+	MaxSessionsPerSandbox int           `mapstructure:"max_sessions_per_sandbox" validate:"min=1"`
+	SessionTimeout        time.Duration `mapstructure:"session_timeout"`
+	ReadBufferSize        int           `mapstructure:"read_buffer_size" validate:"min=512"`
+	WriteBufferSize       int           `mapstructure:"write_buffer_size" validate:"min=512"`
 }
 
 // PerformanceConfig 性能配置
 type PerformanceConfig struct {
-	MaxConcurrentTasks    int `mapstructure:"max_concurrent_tasks" validate:"min=1"`
-	WorkerPoolSize        int `mapstructure:"worker_pool_size" validate:"min=1"`
-	PodWatchBufferSize    int `mapstructure:"pod_watch_buffer_size" validate:"min=1"`
+	MaxConcurrentTasks int `mapstructure:"max_concurrent_tasks" validate:"min=1"`
+	WorkerPoolSize     int `mapstructure:"worker_pool_size" validate:"min=1"`
+	PodWatchBufferSize int `mapstructure:"pod_watch_buffer_size" validate:"min=1"`
+}
+
+// DatabaseConfig 数据库配置
+type DatabaseConfig struct {
+	Enabled      bool   `mapstructure:"enabled"`
+	Driver       string `mapstructure:"driver"` // sqlite
+	DSN          string `mapstructure:"dsn"`    // e.g. file:/var/lib/sandbox-node/sandbox.db?cache=shared&_fk=1
+	MaxOpenConns int    `mapstructure:"max_open_conns"`
+	MaxIdleConns int    `mapstructure:"max_idle_conns"`
 }
 
 var (
@@ -155,6 +179,10 @@ var (
 	globalConfig *Config
 	// validate 验证器实例
 	validate = validator.New()
+	// mu 保护全局配置
+	mu sync.RWMutex
+	// listeners 配置变更监听器
+	listeners []func(*Config)
 )
 
 // Load 从文件加载配置
@@ -194,18 +222,54 @@ func Load(configFile string) (*Config, error) {
 	}
 
 	// 保存到全局变量
+	mu.Lock()
 	globalConfig = &config
+	mu.Unlock()
+
+	// 启用热加载
+	v.WatchConfig()
+	v.OnConfigChange(func(e fsnotify.Event) {
+		logger.Info("Config file changed", zap.String("name", e.Name))
+		var newConfig Config
+		if err := v.Unmarshal(&newConfig); err != nil {
+			logger.Error("Failed to unmarshal new config", zap.Error(err))
+			return
+		}
+		if err := validate.Struct(&newConfig); err != nil {
+			logger.Error("New config validation failed", zap.Error(err))
+			return
+		}
+
+		// 更新全局配置
+		mu.Lock()
+		globalConfig = &newConfig
+		mu.Unlock()
+
+		// 通知监听器
+		notifyListeners(&newConfig)
+	})
 
 	return &config, nil
 }
 
-// GetConfig 获取全局配置
-func GetConfig() *Config {
+// Get 获取全局配置
+func Get() *Config {
+	mu.RLock()
+	defer mu.RUnlock()
 	return globalConfig
 }
 
-// SetConfig 设置全局配置（用于测试）
-func SetConfig(cfg *Config) {
-	globalConfig = cfg
+// RegisterListener 注册配置变更监听器
+func RegisterListener(l func(*Config)) {
+	mu.Lock()
+	defer mu.Unlock()
+	listeners = append(listeners, l)
 }
 
+func notifyListeners(c *Config) {
+	mu.RLock()
+	defer mu.RUnlock()
+	for _, l := range listeners {
+		go l(c) // 异步通知
+	}
+}

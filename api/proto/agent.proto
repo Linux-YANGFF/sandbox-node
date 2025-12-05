@@ -1,0 +1,389 @@
+// Sandbox Agent gRPC Protocol Definition
+// 定义沙箱节点与中心节点之间的通信协议
+
+syntax = "proto3";
+
+package sandbox.agent.v1;
+
+option go_package = "github.com/privcalc/sandbox-node/api/proto/agentpb";
+
+import "google/protobuf/timestamp.proto";
+
+// ============================================================
+// CenterService - 中心节点服务
+// 沙箱节点作为客户端调用这些接口
+// ============================================================
+
+service CenterService {
+    // Register 节点注册
+    // 首次启动时调用，提交 CSR 获取签发的证书
+    rpc Register(RegisterRequest) returns (RegisterResponse);
+
+    // Connect 建立双向流连接
+    // 用于心跳、指令下发、事件上报
+    rpc Connect(stream AgentMessage) returns (stream CenterMessage);
+
+    // ReportSandboxStatus 上报沙箱状态
+    rpc ReportSandboxStatus(SandboxStatusRequest) returns (SandboxStatusResponse);
+
+    // ReportTaskResult 上报任务结果
+    rpc ReportTaskResult(TaskResultRequest) returns (TaskResultResponse);
+}
+
+// ============================================================
+// 节点注册相关
+// ============================================================
+
+message RegisterRequest {
+    // 节点ID（部署时分配）
+    string node_id = 1;
+    // 部署令牌（一次性使用）
+    string deploy_token = 2;
+    // CSR（证书签名请求）
+    bytes csr = 3;
+    // 节点标签
+    map<string, string> labels = 4;
+    // 节点信息
+    NodeInfo node_info = 5;
+}
+
+message RegisterResponse {
+    // 是否成功
+    bool success = 1;
+    // 错误信息
+    string error = 2;
+    // 签发的节点证书
+    bytes cert_pem = 3;
+    // CA 证书链
+    bytes ca_pem = 4;
+    // 证书有效期
+    google.protobuf.Timestamp not_after = 5;
+}
+
+message NodeInfo {
+    // 主机名
+    string hostname = 1;
+    // Kubernetes 节点名
+    string k8s_node_name = 2;
+    // IP 地址
+    repeated string ip_addresses = 3;
+    // 操作系统
+    string os = 4;
+    // 架构
+    string arch = 5;
+    // 内核版本
+    string kernel_version = 6;
+    // 容器运行时版本
+    string container_runtime = 7;
+    // 总 CPU 核数
+    int32 total_cpu = 8;
+    // 总内存 (MB)
+    int64 total_memory_mb = 9;
+}
+
+// ============================================================
+// 双向流消息
+// ============================================================
+
+// AgentMessage 节点发送给中心的消息
+message AgentMessage {
+    oneof payload {
+        // 心跳
+        Heartbeat heartbeat = 1;
+        // 沙箱事件
+        SandboxEvent sandbox_event = 2;
+        // 任务事件
+        TaskEvent task_event = 3;
+        // 确认消息
+        Ack ack = 4;
+    }
+}
+
+// CenterMessage 中心发送给节点的消息
+message CenterMessage {
+    oneof payload {
+        // 心跳响应
+        HeartbeatAck heartbeat_ack = 1;
+        // 创建沙箱指令
+        CreateSandboxCmd create_sandbox = 2;
+        // 删除沙箱指令
+        DeleteSandboxCmd delete_sandbox = 3;
+        // 启动任务指令
+        StartTaskCmd start_task = 4;
+        // 取消任务指令
+        CancelTaskCmd cancel_task = 5;
+        // 确认消息
+        Ack ack = 6;
+    }
+}
+
+message Ack {
+    // 消息 ID
+    string message_id = 1;
+    // 是否成功
+    bool success = 2;
+    // 错误信息
+    string error = 3;
+}
+
+// ============================================================
+// 心跳相关
+// ============================================================
+
+message Heartbeat {
+    // 节点 ID
+    string node_id = 1;
+    // 时间戳
+    google.protobuf.Timestamp timestamp = 2;
+    // 节点状态
+    NodeStatus status = 3;
+    // 资源使用情况
+    ResourceUsage resource_usage = 4;
+    // 活跃沙箱列表
+    repeated ActiveSandbox active_sandboxes = 5;
+}
+
+message HeartbeatAck {
+    // 服务端时间戳
+    google.protobuf.Timestamp server_timestamp = 1;
+    // 下次心跳间隔 (秒)
+    int32 next_interval_seconds = 2;
+}
+
+message NodeStatus {
+    enum Status {
+        UNKNOWN = 0;
+        READY = 1;
+        NOT_READY = 2;
+        MAINTENANCE = 3;
+    }
+    Status status = 1;
+    string message = 2;
+}
+
+message ResourceUsage {
+    // CPU 使用率 (0-100)
+    float cpu_percent = 1;
+    // 内存使用率 (0-100)
+    float memory_percent = 2;
+    // 磁盘使用率 (0-100)
+    float disk_percent = 3;
+    // 可用 CPU 核数
+    float available_cpu = 4;
+    // 可用内存 (MB)
+    int64 available_memory_mb = 5;
+}
+
+message ActiveSandbox {
+    string sandbox_id = 1;
+    string workspace_id = 2;
+    string type = 3;
+    string status = 4;
+    google.protobuf.Timestamp created_at = 5;
+}
+
+// ============================================================
+// 沙箱指令与事件
+// ============================================================
+
+message CreateSandboxCmd {
+    // 指令 ID
+    string command_id = 1;
+    // 沙箱 ID
+    string sandbox_id = 2;
+    // 工作空间 ID
+    string workspace_id = 3;
+    // 沙箱类型
+    SandboxType type = 4;
+    // 工件 ID（自测/生产沙箱需要）
+    string artifact_id = 5;
+    // 资源配置
+    ResourceConfig resources = 6;
+    // 超时时间 (秒)
+    int32 timeout_seconds = 7;
+}
+
+message DeleteSandboxCmd {
+    // 指令 ID
+    string command_id = 1;
+    // 沙箱 ID
+    string sandbox_id = 2;
+    // 是否强制删除
+    bool force = 3;
+}
+
+enum SandboxType {
+    SANDBOX_TYPE_UNSPECIFIED = 0;
+    SANDBOX_TYPE_DEBUG = 1;
+    SANDBOX_TYPE_SELF_TEST = 2;
+    SANDBOX_TYPE_PRODUCTION = 3;
+}
+
+message ResourceConfig {
+    string cpu = 1;
+    string memory = 2;
+    string storage = 3;
+}
+
+message SandboxEvent {
+    // 事件 ID
+    string event_id = 1;
+    // 沙箱 ID
+    string sandbox_id = 2;
+    // 事件类型
+    SandboxEventType type = 3;
+    // 时间戳
+    google.protobuf.Timestamp timestamp = 4;
+    // 详细信息
+    SandboxEventDetail detail = 5;
+}
+
+enum SandboxEventType {
+    SANDBOX_EVENT_UNSPECIFIED = 0;
+    SANDBOX_EVENT_CREATED = 1;
+    SANDBOX_EVENT_RUNNING = 2;
+    SANDBOX_EVENT_COMPLETED = 3;
+    SANDBOX_EVENT_FAILED = 4;
+    SANDBOX_EVENT_DELETED = 5;
+}
+
+message SandboxEventDetail {
+    // Pod 名称
+    string pod_name = 1;
+    // Namespace
+    string namespace = 2;
+    // 证书指纹
+    string cert_fingerprint = 3;
+    // 退出码
+    int32 exit_code = 4;
+    // 错误信息
+    string error = 5;
+}
+
+// ============================================================
+// 任务指令与事件
+// ============================================================
+
+message StartTaskCmd {
+    // 指令 ID
+    string command_id = 1;
+    // 任务 ID
+    string task_id = 2;
+    // 沙箱 ID
+    string sandbox_id = 3;
+    // 数据配置
+    TaskDataConfig data_config = 4;
+    // 结果配置
+    TaskResultConfig result_config = 5;
+}
+
+message CancelTaskCmd {
+    // 指令 ID
+    string command_id = 1;
+    // 任务 ID
+    string task_id = 2;
+    // 取消原因
+    string reason = 3;
+}
+
+message TaskDataConfig {
+    // 数据路径
+    string data_path = 1;
+    // 加密的 AES 密钥
+    string encrypted_aes_key = 2;
+    // 数据校验和
+    string checksum = 3;
+    // STS 凭证
+    STSCredentials sts_credentials = 4;
+}
+
+message STSCredentials {
+    string access_key = 1;
+    string secret_key = 2;
+    string session_token = 3;
+    google.protobuf.Timestamp expiration = 4;
+}
+
+message TaskResultConfig {
+    // 结果上传路径
+    string result_path = 1;
+    // 加密的发送方 AES 密钥
+    string encrypted_sender_key = 2;
+}
+
+message TaskEvent {
+    // 事件 ID
+    string event_id = 1;
+    // 任务 ID
+    string task_id = 2;
+    // 沙箱 ID
+    string sandbox_id = 3;
+    // 事件类型
+    TaskEventType type = 4;
+    // 时间戳
+    google.protobuf.Timestamp timestamp = 5;
+    // 详细信息
+    TaskEventDetail detail = 6;
+}
+
+enum TaskEventType {
+    TASK_EVENT_UNSPECIFIED = 0;
+    TASK_EVENT_STARTED = 1;
+    TASK_EVENT_DATA_READY = 2;
+    TASK_EVENT_RUNNING = 3;
+    TASK_EVENT_COMPLETED = 4;
+    TASK_EVENT_FAILED = 5;
+    TASK_EVENT_CANCELLED = 6;
+}
+
+message TaskEventDetail {
+    // 退出码
+    int32 exit_code = 1;
+    // 错误信息
+    string error = 2;
+    // 结果清单
+    ResultManifest result_manifest = 3;
+    // 执行时长 (毫秒)
+    int64 duration_ms = 4;
+}
+
+message ResultManifest {
+    repeated ResultFile files = 1;
+    google.protobuf.Timestamp timestamp = 2;
+}
+
+message ResultFile {
+    string name = 1;
+    int64 size = 2;
+    string checksum = 3;
+    string path = 4;
+}
+
+// ============================================================
+// 状态上报 (非流式)
+// ============================================================
+
+message SandboxStatusRequest {
+    string node_id = 1;
+    string sandbox_id = 2;
+    string status = 3;
+    SandboxEventDetail detail = 4;
+}
+
+message SandboxStatusResponse {
+    bool success = 1;
+    string error = 2;
+}
+
+message TaskResultRequest {
+    string node_id = 1;
+    string task_id = 2;
+    string sandbox_id = 3;
+    string status = 4;
+    TaskEventDetail detail = 5;
+}
+
+message TaskResultResponse {
+    bool success = 1;
+    string error = 2;
+}

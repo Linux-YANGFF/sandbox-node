@@ -1,19 +1,17 @@
 package rest
 
 import (
-	"net/http"
-
 	"github.com/gin-gonic/gin"
-	"github.com/privcalc/sandbox-node/pkg/errors"
+	perr "github.com/privcalc/sandbox-node/pkg/errors"
 	"github.com/privcalc/sandbox-node/pkg/logger"
 	"go.uber.org/zap"
 )
 
 // ErrorResponse 标准错误响应
 type ErrorResponse struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Detail  string `json:"detail,omitempty"`
+	Code    string                 `json:"code"`
+	Message string                 `json:"message"`
+	Details map[string]interface{} `json:"details,omitempty"`
 }
 
 // ErrorHandler 错误处理中间件
@@ -27,22 +25,23 @@ func ErrorHandler() gin.HandlerFunc {
 			var statusCode int
 			var errResp ErrorResponse
 
-			// 判断是否为自定义错误
-			if e, ok := err.(*errors.Error); ok {
+			if e, ok := err.(*perr.Error); ok {
 				statusCode = e.HTTPStatus()
 				errResp = ErrorResponse{
 					Code:    string(e.Code),
 					Message: e.Message,
-					// Detail:  e.Detail, // Details 是 map，需要序列化或取特定字段
+					Details: perr.GetDetails(e),
 				}
 			} else {
-				// 默认内部错误
-				statusCode = http.StatusInternalServerError
+				// 非 pkg/errors.Error 的错误统一包装为 INTERNAL
+				wrapped := perr.Wrap(err, perr.CodeInternal, "internal server error")
+				statusCode = wrapped.HTTPStatus()
 				errResp = ErrorResponse{
-					Code:    "INTERNAL_ERROR",
-					Message: "Internal server error",
-					Detail:  err.Error(), // 生产环境可能需要隐藏
+					Code:    string(wrapped.Code),
+					Message: wrapped.Message,
+					Details: perr.GetDetails(wrapped),
 				}
+				err = wrapped
 			}
 
 			// 记录错误日志

@@ -7,12 +7,14 @@ import (
 	"github.com/privcalc/sandbox-node/internal/cert"
 	"github.com/privcalc/sandbox-node/internal/data"
 	"github.com/privcalc/sandbox-node/internal/eventbus"
+	"github.com/privcalc/sandbox-node/internal/gateway"
 	"github.com/privcalc/sandbox-node/internal/lifecycle"
 	"github.com/privcalc/sandbox-node/internal/node"
 	"github.com/privcalc/sandbox-node/internal/runtime"
 	"github.com/privcalc/sandbox-node/internal/storage"
 	"github.com/privcalc/sandbox-node/pkg/config"
 	"github.com/privcalc/sandbox-node/pkg/logger"
+	"github.com/privcalc/sandbox-node/pkg/module"
 	"go.uber.org/zap"
 )
 
@@ -24,8 +26,10 @@ type Container struct {
 	LifecycleManager lifecycle.Manager
 	CertManager      cert.Manager
 	DataManager      data.Manager
+	GatewayModule    gateway.Gateway
 	Storage          storage.Storage
 	Runtime          runtime.Runtime
+	ModuleManager    *module.Manager
 }
 
 // NewContainer 初始化容器
@@ -73,8 +77,17 @@ func NewContainer(cfgPath string) (*Container, error) {
 	// 注入依赖
 	dataMgr := data.NewManager(cfg, store, bus)
 	lifecycleMgr := lifecycle.NewManager(cfg, rt, bus)
+	// 初始化网关模块
+	gatewayMod := gateway.NewGateway(cfg, certMgr)
 
-	// 5. 组装容器
+	// 5. 初始化模块管理器
+	mm := module.NewManager()
+	mm.Register(nodeMgr)
+	mm.Register(lifecycleMgr)
+	mm.Register(dataMgr)
+	mm.Register(gatewayMod)
+
+	// 6. 组装容器
 	c := &Container{
 		Config:           cfg,
 		EventBus:         bus,
@@ -82,45 +95,26 @@ func NewContainer(cfgPath string) (*Container, error) {
 		LifecycleManager: lifecycleMgr,
 		CertManager:      certMgr,
 		DataManager:      dataMgr,
+		GatewayModule:    gatewayMod,
 		Storage:          store,
 		Runtime:          rt,
+		ModuleManager:    mm,
 	}
 
 	return c, nil
 }
 
 // Start 启动所有服务
-func (c *Container) Start() error {
+func (c *Container) Start(ctx context.Context) error {
 	logger.Info("Starting container services")
-
-	// 启动 Node Manager (包含注册和心跳)
-	if err := c.NodeManager.Start(context.Background()); err != nil {
-		return fmt.Errorf("failed to start node manager: %w", err)
-	}
-
-	// 启动 Lifecycle Manager
-	if err := c.LifecycleManager.Start(context.Background()); err != nil {
-		return fmt.Errorf("failed to start lifecycle manager: %w", err)
-	}
-
-	return nil
+	return c.ModuleManager.Run(ctx)
 }
 
 // Stop 停止所有服务
-func (c *Container) Stop() {
+func (c *Container) Stop(ctx context.Context) {
 	logger.Info("Stopping container services")
-
-	if c.LifecycleManager != nil {
-		if err := c.LifecycleManager.Stop(context.Background()); err != nil {
-			logger.Error("Failed to stop lifecycle manager", zap.Error(err))
-		}
+	if err := c.ModuleManager.Stop(ctx); err != nil {
+		logger.Error("Failed to stop modules", zap.Error(err))
 	}
-
-	if c.NodeManager != nil {
-		if err := c.NodeManager.Stop(context.Background()); err != nil {
-			logger.Error("Failed to stop node manager", zap.Error(err))
-		}
-	}
-
 	logger.Sync()
 }

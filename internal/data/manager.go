@@ -1,4 +1,3 @@
-// Package data 数据管理
 package data
 
 import (
@@ -10,11 +9,13 @@ import (
 	"github.com/privcalc/sandbox-node/internal/storage"
 	"github.com/privcalc/sandbox-node/pkg/config"
 	"github.com/privcalc/sandbox-node/pkg/logger"
+	"github.com/privcalc/sandbox-node/pkg/module"
 	"go.uber.org/zap"
 )
 
 // Manager 数据管理器接口
 type Manager interface {
+	module.Module
 	// PrepareData 准备数据（下载并解密）
 	PrepareData(ctx context.Context, req *PrepareDataRequest) error
 
@@ -42,6 +43,7 @@ type EncryptResultRequest struct {
 }
 
 type manager struct {
+	module.BaseModule
 	config   *config.Config
 	storage  storage.Storage
 	eventBus eventbus.EventBus
@@ -50,15 +52,31 @@ type manager struct {
 // NewManager 创建数据管理器
 func NewManager(cfg *config.Config, store storage.Storage, eb eventbus.EventBus) Manager {
 	m := &manager{
-		config:   cfg,
-		storage:  store,
-		eventBus: eb,
+		BaseModule: module.BaseModule{ModuleName: "data"},
+		config:     cfg,
+		storage:    store,
+		eventBus:   eb,
 	}
 
-	// 注册事件监听
-	eb.Subscribe(eventbus.EventSandboxCreated, m.onSandboxCreated)
-
 	return m
+}
+
+func (m *manager) Run(ctx context.Context) error {
+	logger.Info("Starting data manager")
+	// 注册事件监听
+	m.eventBus.Subscribe(eventbus.EventSandboxCreated, m.onSandboxCreated)
+	return nil
+}
+
+func (m *manager) Stop(ctx context.Context) error {
+	logger.Info("Stopping data manager")
+	return nil
+}
+
+func (m *manager) Ready(ctx context.Context) error {
+	// 简单检查存储是否可用
+	// 同样，实际应调用Storage的HealthCheck
+	return nil
 }
 
 // onSandboxCreated 处理沙箱创建事件

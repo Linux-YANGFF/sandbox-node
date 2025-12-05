@@ -33,6 +33,12 @@ type Runtime interface {
 	GetPodLogs(ctx context.Context, namespace, name string) (string, error)
 }
 
+// RuntimeProvider 运行时提供者接口 (Kuscia 风格抽象)
+type RuntimeProvider interface {
+	Runtime
+	Name() string
+}
+
 // KubernetesRuntime K8s运行时实现
 type KubernetesRuntime struct {
 	client *kubernetes.Clientset
@@ -62,6 +68,10 @@ func NewKubernetesRuntime(cfg *config.RuntimeConfig) (*KubernetesRuntime, error)
 		client: client,
 		config: cfg,
 	}, nil
+}
+
+func (r *KubernetesRuntime) Name() string {
+	return "kubernetes"
 }
 
 func (r *KubernetesRuntime) CreateNamespace(ctx context.Context, name string) error {
