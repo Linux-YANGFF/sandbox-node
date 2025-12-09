@@ -4,12 +4,15 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/privcalc/sandbox-node/internal/eventbus"
+	"github.com/privcalc/sandbox-node/internal/infrastructure/grpc/types"
 	"github.com/privcalc/sandbox-node/internal/runtime"
 	"github.com/privcalc/sandbox-node/internal/storage"
 	"github.com/privcalc/sandbox-node/pkg/config"
 	"github.com/privcalc/sandbox-node/pkg/logger"
+	"go.uber.org/zap"
 )
 
 // Builder 应用构建器
@@ -19,9 +22,10 @@ type Builder struct {
 	cfg  *config.Config
 
 	// 基础设施组件
-	runtime  runtime.Runtime
-	storage  storage.Storage
-	eventBus eventbus.EventBus
+	runtime    runtime.Runtime
+	storage    storage.Storage
+	storageMgr *storage.Manager
+	eventBus   eventbus.EventBus
 
 	// 自定义模块
 	modules []Module
@@ -98,11 +102,43 @@ func (b *Builder) initInfrastructure(ctx context.Context) error {
 		}
 	}
 
-	// 初始化存储（如果未自定义）
+	// 初始化存储管理器
+	if b.storageMgr == nil {
+		b.storageMgr = storage.NewManager()
+		storage.RegisterDefaultBuilders(b.storageMgr)
+	}
+
+	// 初始化默认存储（如果未自定义）
 	if b.storage == nil {
-		b.storage, err = storage.NewMinIOStorage(&b.cfg.Storage)
+		// 使用配置构造默认存储（兼容旧配置）
+		defaultStorage, derr := storage.NewMinIOStorage(&b.cfg.Storage)
+		if derr != nil {
+			return fmt.Errorf("failed to create storage: %w", derr)
+		}
+
+		// 注册到管理器
+		_, _ = b.storageMgr.Register(ctx, storage.RegisterOptions{
+			ID:        "default",
+			Type:      types.StorageTypeMinio,
+			Endpoint:  b.cfg.Storage.MinioEndpoint,
+			Region:    b.cfg.Storage.MinioRegion,
+			UseSSL:    b.cfg.Storage.MinioUseSSL,
+			PathStyle: true,
+			Timeout:   30 * time.Second, // 占位
+			AccessKey: "minioadmin",
+			SecretKey: "minioadmin",
+		})
+
+		b.storage = defaultStorage
+	}
+
+	// 注册存储控制器模块（K8s CRD 同步，允许失败）
+	if b.storageMgr != nil {
+		ctrl, err := storage.NewK8sStorageController(b.cfg.Runtime.Kubeconfig, b.storageMgr, b.cfg.Runtime.PodNamespacePrefix)
 		if err != nil {
-			return fmt.Errorf("failed to create storage: %w", err)
+			logger.Warn("Init k8s storage controller failed", zap.Error(err))
+		} else {
+			b.modules = append(b.modules, ctrl)
 		}
 	}
 
@@ -123,6 +159,11 @@ func (b *Builder) Runtime() runtime.Runtime {
 // Storage 获取存储（供外部模块使用）
 func (b *Builder) Storage() storage.Storage {
 	return b.storage
+}
+
+// StorageManager 获取存储管理器
+func (b *Builder) StorageManager() *storage.Manager {
+	return b.storageMgr
 }
 
 // EventBus 获取事件总线（供外部模块使用）

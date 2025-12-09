@@ -2,46 +2,88 @@ package storage
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/privcalc/sandbox-node/internal/infrastructure/grpc/types"
 	"github.com/privcalc/sandbox-node/pkg/config"
 )
 
 // MinIOStorage MinIO存储实现
 type MinIOStorage struct {
-	client *minio.Client
-	config *config.StorageConfig
+	client       *minio.Client
+	config       *config.StorageConfig
+	endpoint     string
+	bucketLookup minio.BucketLookupType
 }
 
 // NewMinIOStorage 创建MinIO存储实例
 func NewMinIOStorage(cfg *config.StorageConfig) (*MinIOStorage, error) {
-	// 初始化MinIO客户端
-	// 注意：这里假设STS Token或AccessKey/SecretKey的获取方式。
-	// 在实际生产环境中，可能需要更复杂的认证逻辑，例如通过STS服务获取临时凭证。
-	// 这里为了简化，我们暂时假设配置中包含静态凭证，或者后续支持动态更新。
-	// 根据设计文档，沙箱节点可能需要使用STS Token。
-	// 为了通用性，我们先支持标准的静态凭证，STS逻辑可以在业务层处理或扩展此Client。
-
-	// 这里的AccessKey和SecretKey可能来自配置，也可能为空（如果是STS模式，可能需要运行时注入）
-	// 暂时假设从环境变量或配置文件读取
+	// 兼容旧配置构造：仍然使用静态凭证占位
 	accessKey := "minioadmin" // TODO: 从配置读取
 	secretKey := "minioadmin" // TODO: 从配置读取
 
-	client, err := minio.New(cfg.MinioEndpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(accessKey, secretKey, ""),
-		Secure: cfg.MinioUseSSL,
-		Region: cfg.MinioRegion,
+	opts := RegisterOptions{
+		ID:        "default",
+		Type:      types.StorageTypeMinio,
+		Endpoint:  cfg.MinioEndpoint,
+		Region:    cfg.MinioRegion,
+		UseSSL:    cfg.MinioUseSSL,
+		PathStyle: true,
+		Bucket:    "",
+		Timeout:   30 * time.Second,
+		AccessKey: accessKey,
+		SecretKey: secretKey,
+	}
+	return NewMinIOWithOptions(opts)
+}
+
+// NewMinIOWithOptions 从注册参数构造实例
+func NewMinIOWithOptions(opts RegisterOptions) (*MinIOStorage, error) {
+	if opts.Endpoint == "" {
+		return nil, fmt.Errorf("minio endpoint is required")
+	}
+
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   opts.Timeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: opts.TLSSkipVerify, // 测试环境可用
+		},
+	}
+
+	cred := credentials.NewStaticV4(opts.AccessKey, opts.SecretKey, opts.SessionToken)
+
+	bucketLookup := minio.BucketLookupAuto
+	if opts.PathStyle {
+		bucketLookup = minio.BucketLookupPath
+	}
+
+	client, err := minio.New(opts.Endpoint, &minio.Options{
+		Creds:        cred,
+		Secure:       opts.UseSSL,
+		Region:       opts.Region,
+		Transport:    transport,
+		BucketLookup: bucketLookup,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create minio client: %w", err)
 	}
 
 	return &MinIOStorage{
-		client: client,
-		config: cfg,
+		client:       client,
+		config:       nil,
+		endpoint:     opts.Endpoint,
+		bucketLookup: bucketLookup,
 	}, nil
 }
 
@@ -54,7 +96,11 @@ func (s *MinIOStorage) Upload(ctx context.Context, bucket, key string, reader io
 	}
 	if !exists {
 		// 尝试创建Bucket
-		if err := s.client.MakeBucket(ctx, bucket, minio.MakeBucketOptions{Region: s.config.MinioRegion}); err != nil {
+		region := ""
+		if s.config != nil {
+			region = s.config.MinioRegion
+		}
+		if err := s.client.MakeBucket(ctx, bucket, minio.MakeBucketOptions{Region: region}); err != nil {
 			return fmt.Errorf("failed to create bucket: %w", err)
 		}
 	}
@@ -96,4 +142,15 @@ func (s *MinIOStorage) Stat(ctx context.Context, bucket, key string) (*Object, e
 		ContentType:  info.ContentType,
 		LastModified: info.LastModified.Unix(),
 	}, nil
+}
+
+// HealthCheck 实时健康检查
+func (s *MinIOStorage) HealthCheck(ctx context.Context) error {
+	if s.config != nil && s.config.MinioRegion == "" {
+		// region 为空不影响健康检查
+		_ = s.config
+	}
+	// 如果存在默认 bucket，可用 ListBuckets 替代
+	_, err := s.client.ListBuckets(ctx)
+	return err
 }

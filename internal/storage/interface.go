@@ -17,15 +17,18 @@ type Object struct {
 type Storage interface {
 	// Upload 上传文件
 	Upload(ctx context.Context, bucket, key string, reader io.Reader, size int64) error
-	
+
 	// Download 下载文件
 	Download(ctx context.Context, bucket, key string) (io.ReadCloser, error)
-	
+
 	// Delete 删除文件
 	Delete(ctx context.Context, bucket, key string) error
-	
+
 	// Stat 获取文件信息
 	Stat(ctx context.Context, bucket, key string) (*Object, error)
 }
 
-// TODO: 实现 MinIO 和 本地存储
+// HealthChecker 可选的健康检查接口
+type HealthChecker interface {
+	HealthCheck(ctx context.Context) error
+}

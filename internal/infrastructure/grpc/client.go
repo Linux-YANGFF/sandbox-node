@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/privcalc/sandbox-node/internal/infrastructure/grpc/pb"
+	"github.com/privcalc/sandbox-node/internal/infrastructure/grpc/types"
 	"github.com/privcalc/sandbox-node/internal/service"
 	"github.com/privcalc/sandbox-node/pkg/config"
 	perr "github.com/privcalc/sandbox-node/pkg/errors"
@@ -64,7 +64,7 @@ func (c *Client) Start(ctx context.Context) error {
 	// c.node = pb.NewNodeServiceClient(conn)
 
 	// auto register
-	_, regErr := c.RegisterNodeTyped(ctx, &pb.RegisterNodeRequest{NodeId: c.config.Node.NodeID})
+	_, regErr := c.RegisterNodeTyped(ctx, &types.RegisterNodeRequest{NodeId: c.config.Node.NodeID})
 	if regErr != nil {
 		logger.Warn("Register node failed", zap.Error(regErr))
 	}
@@ -87,17 +87,17 @@ func (c *Client) Stop(ctx context.Context) error {
 }
 
 // RegisterNodeTyped 注册节点（强类型）
-func (c *Client) RegisterNodeTyped(ctx context.Context, req *pb.RegisterNodeRequest) (*pb.RegisterNodeResponse, error) {
+func (c *Client) RegisterNodeTyped(ctx context.Context, req *types.RegisterNodeRequest) (*types.RegisterNodeResponse, error) {
 	// if c.node == nil { return nil, perr.Unavailable("grpc client not ready") }
 	// return c.node.RegisterNode(ctx, req)
-	return &pb.RegisterNodeResponse{Status: "OK"}, nil
+	return &types.RegisterNodeResponse{Status: "OK"}, nil
 }
 
 // HeartbeatTyped 发送心跳（强类型）
-func (c *Client) HeartbeatTyped(ctx context.Context, req *pb.HeartbeatRequest) (*pb.HeartbeatResponse, error) {
+func (c *Client) HeartbeatTyped(ctx context.Context, req *types.HeartbeatRequest) (*types.HeartbeatResponse, error) {
 	// if c.node == nil { return nil, perr.Unavailable("grpc client not ready") }
 	// return c.node.Heartbeat(ctx, req)
-	return &pb.HeartbeatResponse{Alive: true}, nil
+	return &types.HeartbeatResponse{Alive: true}, nil
 }
 
 // 实现 RegistryService 接口
@@ -133,7 +133,7 @@ func (c *Client) loadTLSCredentials() (credentials.TransportCredentials, error) 
 
 // 实现 RegistryService 泛型签名
 func (c *Client) RegisterNode(ctx context.Context, req interface{}) (interface{}, error) {
-	r, ok := req.(*pb.RegisterNodeRequest)
+	r, ok := req.(*types.RegisterNodeRequest)
 	if !ok {
 		return nil, perr.InvalidArgument("invalid RegisterNode request type")
 	}
@@ -141,7 +141,7 @@ func (c *Client) RegisterNode(ctx context.Context, req interface{}) (interface{}
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req interface{}) (interface{}, error) {
-	r, ok := req.(*pb.HeartbeatRequest)
+	r, ok := req.(*types.HeartbeatRequest)
 	if !ok {
 		return nil, perr.InvalidArgument("invalid Heartbeat request type")
 	}
@@ -165,7 +165,7 @@ func (c *Client) heartbeatLoop() {
 		case <-c.stopCh:
 			return
 		case <-ticker.C:
-			_, err := c.HeartbeatTyped(context.Background(), &pb.HeartbeatRequest{NodeId: c.config.Node.NodeID})
+			_, err := c.HeartbeatTyped(context.Background(), &types.HeartbeatRequest{NodeId: c.config.Node.NodeID})
 			if err != nil {
 				logger.Warn("Heartbeat failed", zap.Error(err))
 			}
